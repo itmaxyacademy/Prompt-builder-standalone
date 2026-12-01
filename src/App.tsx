@@ -1,10 +1,16 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { PromptBuilder } from "./components/PromptBuilder";
 import { LoginModal } from "./components/LoginModal";
 import { ApiKeyManagerModal } from "./components/ApiKeyManagerModal";
 import { CustomModelManagerModal } from "./components/CustomModelManagerModal";
 import { PWAUpdateToast } from "./components/PWAUpdateToast";
 import { DEFAULT_MODELS, UnifiedModel, ApiKey } from "./types";
+import {
+  buildLocalNpuUnifiedModel,
+  probeLocalOpenVinoProxy,
+  readUrlLocalEndpoint,
+  type LocalNpuBridgeState,
+} from "./lib/acerNpuBridge";
 
 interface AuthUser {
   id: number;
@@ -48,6 +54,38 @@ export default function App() {
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string>("");
+  const [localNpuState, setLocalNpuState] = useState<LocalNpuBridgeState | null>(null);
+
+  const effectiveModels = useMemo(() => {
+    if (!localNpuState?.available) return models;
+    return [buildLocalNpuUnifiedModel(localNpuState), ...models];
+  }, [models, localNpuState]);
+
+  // Safely detect local Acer AI PC OpenVINO NPU proxy (zero effect in regular web browsers)
+  useEffect(() => {
+    let mounted = true;
+    const urlHint = readUrlLocalEndpoint();
+
+    async function checkLocalProxy(endpoint?: string, fromDesktop = false) {
+      const probed = await probeLocalOpenVinoProxy(endpoint, fromDesktop);
+      if (mounted && probed) {
+        setLocalNpuState(probed);
+      }
+    }
+
+    void checkLocalProxy(urlHint?.endpoint, Boolean(urlHint?.fromDesktopApp));
+
+    const onBridgeMessage = (event: MessageEvent) => {
+      if (event.data?.type === "INTEL_AIPC_BRIDGE_INIT" && event.data?.localEndpoint) {
+        void checkLocalProxy(String(event.data.localEndpoint), true);
+      }
+    };
+    window.addEventListener("message", onBridgeMessage);
+    return () => {
+      mounted = false;
+      window.removeEventListener("message", onBridgeMessage);
+    };
+  }, []);
 
   const handleLogin = (user: AuthUser) => {
     setAuthUser(user);
@@ -220,7 +258,7 @@ export default function App() {
         onSaveModels={async (updatedModels) => { await handleSaveModels(updatedModels); setShowModelModal(false); }}
       />
       <PromptBuilder
-        models={models}
+        models={effectiveModels}
         apiKeys={apiKeys}
         onRefreshModels={syncFromServer}
         isSyncingModels={isSyncing}

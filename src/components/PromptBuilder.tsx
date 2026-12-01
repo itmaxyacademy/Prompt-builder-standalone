@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Wand2, Activity, Plus, BarChart2, Copy, Check, Sparkles, Layers, Cpu, ArrowRight, RefreshCw, LogIn, User, LogOut, Cloud, Key } from "lucide-react";
 import { UnifiedModel, ApiLog } from "../types";
 import { resolveJsonRawBody } from "../utils/placeholderResolver";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
 import { InstallPWAButton } from "./InstallPWAButton";
 import { APP_VERSION } from "../version";
+import { ACER_NPU_MODEL_ID, callLocalOpenAiChat, isLocalProxyUrl } from "../lib/acerNpuBridge";
 
 interface PromptBuilderProps {
   onClose?: () => void;
@@ -23,10 +24,45 @@ interface PromptBuilderProps {
 
 const BACKEND_ENDPOINT = `${import.meta.env.VITE_BACKEND_URL || ""}/chat/api/chat`;
 
+async function callPromptBackend(payload: any): Promise<Response> {
+  // Direct browser/Electron fetch for local endpoints (Acer OpenVINO NPU 127.0.0.1:18765, LM Studio 1234, Ollama 11434)
+  if (payload?.url && isLocalProxyUrl(payload.url)) {
+    const msgs =
+      Array.isArray(payload.messages) && payload.messages.length > 0
+        ? payload.messages
+        : Array.isArray(payload.body?.messages)
+        ? payload.body.messages
+        : [];
+    return await callLocalOpenAiChat(payload.url, msgs, {
+      model: payload.body?.model || payload.model,
+      temperature: typeof payload.body?.temperature === "number" ? payload.body.temperature : 0.7,
+      maxTokens: typeof payload.body?.max_tokens === "number" ? payload.body.max_tokens : 1024,
+    });
+  }
+
+  return await fetch(BACKEND_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function PromptBuilder({ onClose, models, apiKeys = [], setApiLogs, onRefreshModels, isSyncingModels, isLoggedIn = false, authUser, syncStatus, onLoginRequest, onManageApiKeys, onManageModels }: PromptBuilderProps) {
   const [naivePrompt, setNaivePrompt] = useState("");
   const [framework, setFramework] = useState("RTF");
   const [modelId, setModelId] = useState(models[0]?.id || "");
+  const [userPickedModel, setUserPickedModel] = useState(false);
+
+  useEffect(() => {
+    if (!models || models.length === 0) return;
+    if (!modelId) {
+      setModelId(models[0].id);
+      return;
+    }
+    if (!userPickedModel && models[0]?.id === ACER_NPU_MODEL_ID && modelId !== ACER_NPU_MODEL_ID) {
+      setModelId(ACER_NPU_MODEL_ID);
+    }
+  }, [models, modelId, userPickedModel]);
   
   const [loading, setLoading] = useState(false);
   const [improvedPrompt, setImprovedPrompt] = useState("");
@@ -127,22 +163,18 @@ export function PromptBuilder({ onClose, models, apiKeys = [], setApiLogs, onRef
 
       if (setApiLogs) setApiLogs(prev => prev.map(l => l.id === logId ? { ...l, body: bodyParams, headers: resolvedHeaders } : l));
 
-      const response = await fetch(BACKEND_ENDPOINT, {
+      const response = await callPromptBackend({
+        url: model.baseUrl + (model.endpointPath?.replace("{{apiKey}}", activeKey || "") || ""),
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: model.baseUrl + (model.endpointPath?.replace("{{apiKey}}", activeKey || "") || ""),
-          method: "POST",
-          headers: resolvedHeaders,
-          body: bodyParams,
-          stream: false,
-          responseTextPath: model.responseTextPath,
-          timeout: model.timeout || 60,
-          provider: isNativeGeminiFallback ? "gemini" : undefined,
-          apiKey: activeKey,
-          model: model.id,
-          messages: [{ role: "user", content: instructions }]
-        })
+        headers: resolvedHeaders,
+        body: bodyParams,
+        stream: false,
+        responseTextPath: model.responseTextPath,
+        timeout: model.timeout || 60,
+        provider: isNativeGeminiFallback ? "gemini" : undefined,
+        apiKey: activeKey,
+        model: model.id,
+        messages: [{ role: "user", content: instructions }]
       });
 
       if (response.ok) {
@@ -244,25 +276,21 @@ export function PromptBuilder({ onClose, models, apiKeys = [], setApiLogs, onRef
 
         if (setApiLogs) setApiLogs(prev => prev.map(l => l.id === logId ? { ...l, body: bodyParams, headers: resolvedHeaders } : l));
 
-        const response = await fetch(BACKEND_ENDPOINT, {
+        const response = await callPromptBackend({
+          url: model.baseUrl + (model.endpointPath?.replace("{{apiKey}}", activeKey || "") || ""),
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: model.baseUrl + (model.endpointPath?.replace("{{apiKey}}", activeKey || "") || ""),
-            method: "POST",
-            headers: resolvedHeaders,
-            body: bodyParams,
-            stream: false,
-            responseTextPath: model.responseTextPath,
-            tokenUsageInputPath: model.tokenUsageInputPath,
-            tokenUsageOutputPath: model.tokenUsageOutputPath,
-            createdTimestampPath: model.createdTimestampPath,
-            timeout: model.timeout || 60,
-            provider: isNativeGeminiFallback ? "gemini" : undefined,
-            apiKey: activeKey,
-            model: model.id,
-            messages: [{ role: "user", content: promptText }]
-          })
+          headers: resolvedHeaders,
+          body: bodyParams,
+          stream: false,
+          responseTextPath: model.responseTextPath,
+          tokenUsageInputPath: model.tokenUsageInputPath,
+          tokenUsageOutputPath: model.tokenUsageOutputPath,
+          createdTimestampPath: model.createdTimestampPath,
+          timeout: model.timeout || 60,
+          provider: isNativeGeminiFallback ? "gemini" : undefined,
+          apiKey: activeKey,
+          model: model.id,
+          messages: [{ role: "user", content: promptText }]
         });
         
         const endTime = Date.now();
@@ -437,7 +465,10 @@ export function PromptBuilder({ onClose, models, apiKeys = [], setApiLogs, onRef
               <div className="relative">
                 <select 
                   value={modelId} 
-                  onChange={e => setModelId(e.target.value)} 
+                  onChange={e => {
+                    setUserPickedModel(true);
+                    setModelId(e.target.value);
+                  }} 
                   className="w-full p-3 border border-gray-300 rounded-xl text-sm font-medium bg-gray-50/50 hover:bg-white focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none cursor-pointer appearance-none pr-8"
                 >
                   {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
