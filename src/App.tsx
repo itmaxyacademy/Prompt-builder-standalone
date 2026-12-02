@@ -58,7 +58,7 @@ export default function App() {
 
   const effectiveModels = useMemo(() => {
     if (!localNpuState?.available) return models;
-    return [buildLocalNpuUnifiedModel(localNpuState), ...models];
+    return [...models, buildLocalNpuUnifiedModel(localNpuState)];
   }, [models, localNpuState]);
 
   // Safely detect local Acer AI PC OpenVINO NPU proxy (zero effect in regular web browsers)

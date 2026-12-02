@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { X, Plus, Trash2, Edit2, Check, Cpu, AlertCircle, Sparkles, Server, Play, RefreshCw, Key, Code } from "lucide-react";
 import { UnifiedModel, ApiKey, KeyValuePair } from "../types";
 import { resolveJsonRawBody } from "../utils/placeholderResolver";
+import { callLocalOpenAiChat, isLocalProxyUrl } from "../lib/acerNpuBridge";
 
 interface CustomModelManagerModalProps {
   isOpen: boolean;
@@ -12,6 +13,25 @@ interface CustomModelManagerModalProps {
 }
 
 const PRESET_TEMPLATES: Omit<UnifiedModel, "apiKey">[] = [
+  {
+    id: "openvino-local-proxy",
+    name: "OpenVINO Local NPU Proxy",
+    description: "Connect to Maxy Playground OpenVINO proxy (http://127.0.0.1:18765/v1)",
+    baseUrl: "http://127.0.0.1:18765/v1",
+    endpointPath: "/chat/completions",
+    headers: [{ key: "Content-Type", value: "application/json" }],
+    customBody: [],
+    bodyType: "json-raw",
+    jsonRawBody: JSON.stringify({
+      model: "OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov",
+      messages: "{{messages}}",
+      temperature: 0.7
+    }, null, 2),
+    systemPrompt: "You are a helpful assistant.",
+    responseTextPath: "choices.0.message.content",
+    streamEnabled: false,
+    streamTextPath: "choices.0.delta.content"
+  },
   {
     id: "lm-studio-local",
     name: "LM Studio (Local)",
@@ -310,23 +330,29 @@ export function CustomModelManagerModal({ isOpen, onClose, models, apiKeys, onSa
     const targetUrl = formData.baseUrl + (formData.endpointPath?.replace("{{apiKey}}", activeKey) || "");
 
     try {
-      const res = await fetch(BACKEND_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: targetUrl,
-          method: "POST",
-          headers: resolvedHeaders,
-          body: bodyParams,
-          stream: false,
-          responseTextPath: formData.responseTextPath || "choices.0.message.content",
-          timeout: formData.timeout || 60,
-          provider: isNativeGeminiFallback ? "gemini" : undefined,
-          apiKey: activeKey,
-          model: formData.id,
-          messages: [{ role: "user", content: sampleInstructions }]
-        })
-      });
+      const res = isLocalProxyUrl(targetUrl)
+        ? await callLocalOpenAiChat(targetUrl, [{ role: "user", content: sampleInstructions }], {
+            model: bodyParams?.model || formData.id,
+            temperature: typeof bodyParams?.temperature === "number" ? bodyParams.temperature : 0.7,
+            maxTokens: typeof bodyParams?.max_tokens === "number" ? bodyParams.max_tokens : 256,
+          })
+        : await fetch(BACKEND_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: targetUrl,
+              method: "POST",
+              headers: resolvedHeaders,
+              body: bodyParams,
+              stream: false,
+              responseTextPath: formData.responseTextPath || "choices.0.message.content",
+              timeout: formData.timeout || 60,
+              provider: isNativeGeminiFallback ? "gemini" : undefined,
+              apiKey: activeKey,
+              model: formData.id,
+              messages: [{ role: "user", content: sampleInstructions }]
+            })
+          });
 
       const data = await res.json();
       if (res.ok && data.text) {

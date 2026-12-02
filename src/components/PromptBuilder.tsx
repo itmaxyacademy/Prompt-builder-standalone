@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Wand2, Activity, Plus, BarChart2, Copy, Check, Sparkles, Layers, Cpu, ArrowRight, RefreshCw, LogIn, User, LogOut, Cloud, Key } from "lucide-react";
 import { UnifiedModel, ApiLog } from "../types";
 import { resolveJsonRawBody } from "../utils/placeholderResolver";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
 import { InstallPWAButton } from "./InstallPWAButton";
 import { APP_VERSION } from "../version";
-import { ACER_NPU_MODEL_ID, callLocalOpenAiChat, isLocalProxyUrl } from "../lib/acerNpuBridge";
+import { callLocalOpenAiChat, isLocalProxyUrl } from "../lib/acerNpuBridge";
 
 interface PromptBuilderProps {
   onClose?: () => void;
@@ -51,18 +51,6 @@ export function PromptBuilder({ onClose, models, apiKeys = [], setApiLogs, onRef
   const [naivePrompt, setNaivePrompt] = useState("");
   const [framework, setFramework] = useState("RTF");
   const [modelId, setModelId] = useState(models[0]?.id || "");
-  const [userPickedModel, setUserPickedModel] = useState(false);
-
-  useEffect(() => {
-    if (!models || models.length === 0) return;
-    if (!modelId) {
-      setModelId(models[0].id);
-      return;
-    }
-    if (!userPickedModel && models[0]?.id === ACER_NPU_MODEL_ID && modelId !== ACER_NPU_MODEL_ID) {
-      setModelId(ACER_NPU_MODEL_ID);
-    }
-  }, [models, modelId, userPickedModel]);
   
   const [loading, setLoading] = useState(false);
   const [improvedPrompt, setImprovedPrompt] = useState("");
@@ -465,10 +453,7 @@ export function PromptBuilder({ onClose, models, apiKeys = [], setApiLogs, onRef
               <div className="relative">
                 <select 
                   value={modelId} 
-                  onChange={e => {
-                    setUserPickedModel(true);
-                    setModelId(e.target.value);
-                  }} 
+                  onChange={e => setModelId(e.target.value)} 
                   className="w-full p-3 border border-gray-300 rounded-xl text-sm font-medium bg-gray-50/50 hover:bg-white focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all outline-none cursor-pointer appearance-none pr-8"
                 >
                   {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
